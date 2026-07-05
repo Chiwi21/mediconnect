@@ -1,0 +1,11 @@
+<ng-container *ngIf="!authService.isAuthenticated(); else appContent">
+  <app-login *ngIf="!showRegister()" (switchToRegister)="onSwitchToRegister()"></app-login>
+  <app-register *ngIf="showRegister()" (switchToLogin)="onSwitchToLogin()"></app-register>
+</ng-container>
+
+<ng-template #appContent>
+  <app-header></app-header>
+  <app-patient-list></app-patient-list>
+  <app-appointment-list></app-appointment-list>
+  <app-emergency-panel></app-emergency-panel>
+</ng-template>

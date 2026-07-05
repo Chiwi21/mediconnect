@@ -1,0 +1,278 @@
+# docker-compose.yml - Orquestacion COMPLETA de MediConnect
+#
+# Incluye: infraestructura (Postgres x3, MongoDB, Kafka+Zookeeper, Kafdrop,
+# LocalStack), los 5 microservicios de negocio (api-gateway, auth-service,
+# patient-service x2 replicas, medical-service, emergency-service), y
+# monitoreo (Prometheus + Grafana). La funcion serverless
+# (emergency-alert-lambda) NO es un servicio de este archivo: se compila y
+# despliega por separado DENTRO de LocalStack una vez que ese contenedor
+# esta corriendo (ver emergency-alert-lambda/scripts/deploy-lambda.ps1 y
+# docs/LAMBDA-TESTING-GUIDE.md).
+#
+# Uso:
+#   docker compose up -d --build
+#   docker compose down            (apaga)
+#   docker compose down -v         (apaga y borra datos)
+
+services:
+
+  # ---------------- Infraestructura ----------------
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: mediconnect-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: mediconnect
+      POSTGRES_PASSWORD: mediconnect
+      POSTGRES_DB: mediconnect_patients
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./infra/init-db.sql:/docker-entrypoint-initdb.d/init-db.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mediconnect"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+
+  mongodb:
+    image: mongo:7
+    container_name: mediconnect-mongodb
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_DATABASE: mediconnect_emergencies
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongodata:/data/db
+    # Sin healthcheck: se confirmo por logs que mongod arranca de forma
+    # confiable en ~20-25s y queda escuchando en el puerto 27017; el
+    # comando de verificacion via mongosh resultaba poco confiable segun
+    # la imagen/entorno. emergency-service reintenta su conexion a Mongo
+    # automaticamente si arranca antes de que Mongo este listo.
+
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.6.0
+    container_name: mediconnect-zookeeper
+    restart: unless-stopped
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+
+  kafka:
+    image: confluentinc/cp-kafka:7.6.0
+    container_name: mediconnect-kafka
+    restart: unless-stopped
+    depends_on:
+      - zookeeper
+    ports:
+      - "9092:9092"
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: HOST:PLAINTEXT,DOCKER:PLAINTEXT
+      KAFKA_LISTENERS: HOST://0.0.0.0:9092,DOCKER://0.0.0.0:29092
+      KAFKA_ADVERTISED_LISTENERS: HOST://localhost:9092,DOCKER://kafka:29092
+      KAFKA_INTER_BROKER_LISTENER_NAME: DOCKER
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+    # Sin healthcheck explicito: en pruebas previas (docker-compose.local-test.yml)
+    # Kafka funciono de forma confiable sin el, solo tarda unos 15-20s en
+    # quedar listo. medical-service y emergency-service reintentan la
+    # conexion a Kafka automaticamente (spring-kafka lo hace por defecto)
+    # si arrancan un poco antes de que Kafka este completamente listo.
+
+  kafdrop:
+    image: obsidiandynamics/kafdrop:latest
+    container_name: mediconnect-kafdrop
+    restart: unless-stopped
+    depends_on:
+      - kafka
+    ports:
+      - "9000:9000"
+    environment:
+      KAFKA_BROKERCONNECT: kafka:29092
+      JVM_OPTS: "-Xms32M -Xmx64M"
+
+  # LocalStack: emula servicios de AWS (aqui, especificamente Lambda) de
+  # forma 100% local, sin cuenta AWS real ni costo en la nube. Cumple el
+  # requisito de "Serverless Functions" del proyecto: el codigo de la
+  # funcion (emergency-alert-lambda/) usa el SDK y el modelo de
+  # programacion oficial de AWS Lambda (RequestHandler + Context), y se
+  # invoca exactamente igual que se invocaria en AWS real; solo cambia el
+  # endpoint (LocalStack en vez de AWS).
+  #
+  # NOTA DE RECURSOS: este es el contenedor #12 de la solucion completa.
+  # Si tu maquina ya esta al limite de CPU/RAM con los otros 11, puedes
+  # levantar LocalStack por separado, SOLO cuando vayas a probar/demostrar
+  # la Lambda, y apagarlo despues:
+  #   docker compose up -d localstack
+  #   docker compose stop localstack
+  # en vez de tenerlo corriendo todo el tiempo junto al resto.
+  localstack:
+    image: localstack/localstack:3.4
+    container_name: mediconnect-localstack
+    restart: unless-stopped
+    ports:
+      - "4566:4566"   # Edge port: todas las APIs emuladas de AWS (Lambda incluida)
+    environment:
+      SERVICES: lambda
+      DEBUG: 0
+      LAMBDA_RUNTIME_ENVIRONMENT_TIMEOUT: 120
+      # LocalStack 3.x ejecuta cada invocacion de Lambda en un contenedor
+      # Docker efimero (Docker-in-Docker), el mecanismo por defecto desde
+      # la v2 (LAMBDA_EXECUTOR quedo obsoleto). Para que LocalStack pueda
+      # crear esos contenedores, necesita acceso al socket de Docker del
+      # host, montado como volumen abajo. En Windows con Docker Desktop,
+      # ese socket se expone automaticamente al montar el volumen; no
+      # hace falta (ni funciona igual) declarar DOCKER_HOST manualmente.
+    volumes:
+      - "/var/run/docker.sock:/var/run/docker.sock"
+      - localstack_data:/var/lib/localstack
+
+  # ---------------- Microservicios de negocio ----------------
+
+  auth-service:
+    build: ./auth-service
+    container_name: mediconnect-auth-service
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: mediconnect_auth
+      DB_USER: mediconnect
+      DB_PASSWORD: mediconnect
+      JWT_SECRET: mediconnect-super-secret-key-for-jwt-signing-change-in-production-2026
+      JWT_EXPIRATION_MS: 3600000
+    ports:
+      - "8083:8083"
+
+  patient-service:
+    build: ./patient-service
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: mediconnect_patients
+      DB_USER: mediconnect
+      DB_PASSWORD: mediconnect
+    deploy:
+      replicas: 2   # demuestra balanceo de carga real a traves del Gateway
+    expose:
+      - "8081"
+
+  medical-service:
+    build: ./medical-service
+    container_name: mediconnect-medical-service
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_started
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: mediconnect_medical
+      DB_USER: mediconnect
+      DB_PASSWORD: mediconnect
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+    ports:
+      - "8082:8082"
+
+  emergency-service:
+    build: ./emergency-service
+    container_name: mediconnect-emergency-service
+    restart: unless-stopped
+    depends_on:
+      mongodb:
+        condition: service_started
+      kafka:
+        condition: service_started
+    environment:
+      MONGO_HOST: mongodb
+      MONGO_PORT: 27017
+      MONGO_DB: mediconnect_emergencies
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      BATCH_FIXED_RATE_MS: 300000
+    ports:
+      - "8084:8084"
+
+  api-gateway:
+    build: ./api-gateway
+    container_name: mediconnect-api-gateway
+    restart: unless-stopped
+    depends_on:
+      - auth-service
+      - patient-service
+      - medical-service
+      - emergency-service
+    # NOTA: depends_on aqui solo espera a que los contenedores ARRANQUEN,
+    # no a que las apps Spring Boot terminen de inicializar (que, bajo
+    # carga alta de CPU, puede tardar varios minutos segun se verifico en
+    # pruebas). Es normal y esperado ver errores 502/504 en las primeras
+    # peticiones al Gateway justo despues de un "docker compose up"; no
+    # es un bug. Espera 1-3 minutos tras ver todos los contenedores "Up"
+    # antes de probar el flujo completo.
+    environment:
+      JWT_SECRET: mediconnect-super-secret-key-for-jwt-signing-change-in-production-2026
+      AUTH_SERVICE_URI: http://auth-service:8083
+      EMERGENCY_SERVICE_URI: http://emergency-service:8084
+    ports:
+      - "8080:8080"
+
+  # ---------------- Monitoreo ----------------
+  # NOTA DE RECURSOS: Prometheus + Grafana suman 2 contenedores mas a los
+  # 11 ya existentes (13 en total, sin contar LocalStack). Si tu maquina
+  # va justa de recursos, levantalos solo cuando vayas a revisar metricas:
+  #   docker compose up -d prometheus grafana
+  #   docker compose stop prometheus grafana
+  # Ver docs/MONITORING-GUIDE.md para el detalle completo.
+
+  prometheus:
+    image: prom/prometheus:v2.53.0
+    container_name: mediconnect-prometheus
+    restart: unless-stopped
+    volumes:
+      - ./infra/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    ports:
+      - "9090:9090"
+    depends_on:
+      - api-gateway
+      - auth-service
+      - patient-service
+      - medical-service
+      - emergency-service
+
+  grafana:
+    image: grafana/grafana:11.1.0
+    container_name: mediconnect-grafana
+    restart: unless-stopped
+    depends_on:
+      - prometheus
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+    volumes:
+      - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
+      - grafana_data:/var/lib/grafana
+    ports:
+      - "3000:3000"
+
+volumes:
+  pgdata:
+  mongodata:
+  localstack_data:
+  prometheus_data:
+  grafana_data:

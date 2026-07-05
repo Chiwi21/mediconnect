@@ -1,0 +1,68 @@
+# docker-compose.local-test.yml
+# USO EXCLUSIVO PARA QUE PRUEBES TU PARTE (Patient Service + Medical Service)
+# de forma local. El docker-compose "oficial" del proyecto completo (con API
+# Gateway, Lambdas, etc.) lo arma tu companero de infraestructura.
+#
+# Levanta: PostgreSQL (2 bases de datos), Zookeeper, Kafka y una UI web
+# para inspeccionar los mensajes de Kafka (Kafdrop), muy util para ver el
+# evento "appointment-created-event" sin usar la terminal.
+
+version: "3.8"
+
+services:
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: mediconnect-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: mediconnect
+      POSTGRES_PASSWORD: mediconnect
+      POSTGRES_DB: mediconnect_patients
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./init-db.sql:/docker-entrypoint-initdb.d/init-db.sql
+
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.6.0
+    container_name: mediconnect-zookeeper
+    restart: unless-stopped
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+
+  kafka:
+    image: confluentinc/cp-kafka:7.6.0
+    container_name: mediconnect-kafka
+    restart: unless-stopped
+    depends_on:
+      - zookeeper
+    ports:
+      - "9092:9092"
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      # Listener HOST: para que Patient/Medical Service (corriendo en tu maquina, fuera de Docker) se conecten en localhost:9092
+      # Listener DOCKER: para que otros contenedores (Kafdrop) se conecten usando el nombre de red "kafka:29092"
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: HOST:PLAINTEXT,DOCKER:PLAINTEXT
+      KAFKA_LISTENERS: HOST://0.0.0.0:9092,DOCKER://0.0.0.0:29092
+      KAFKA_ADVERTISED_LISTENERS: HOST://localhost:9092,DOCKER://kafka:29092
+      KAFKA_INTER_BROKER_LISTENER_NAME: DOCKER
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+
+  kafdrop:
+    image: obsidiandynamics/kafdrop:latest
+    container_name: mediconnect-kafdrop
+    restart: unless-stopped
+    depends_on:
+      - kafka
+    ports:
+      - "9000:9000"
+    environment:
+      KAFKA_BROKERCONNECT: kafka:29092
+      JVM_OPTS: "-Xms32M -Xmx64M"
+
+volumes:
+  pgdata:

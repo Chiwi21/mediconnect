@@ -1,0 +1,62 @@
+server:
+  port: 8084
+
+spring:
+  application:
+    name: emergency-service
+
+  # MongoDB: almacena el dominio de negocio (eventos crudos + reportes).
+  data:
+    mongodb:
+      uri: mongodb://${MONGO_HOST:localhost}:${MONGO_PORT:27017}/${MONGO_DB:mediconnect_emergencies}
+
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
+      acks: all
+    consumer:
+      group-id: emergency-service-consumer
+      auto-offset-reset: earliest
+
+  # Spring Batch necesita un datasource RELACIONAL propio para su
+  # metadata interna (tablas BATCH_JOB_INSTANCE, BATCH_STEP_EXECUTION,
+  # etc.) que registra el historial de ejecuciones de jobs. Se usa H2 en
+  # memoria deliberadamente: es metadata operativa de Spring Batch, NO el
+  # dominio de negocio (que vive en MongoDB), asi que no requiere
+  # persistencia real entre reinicios para este proyecto academico.
+  datasource:
+    url: jdbc:h2:mem:batchmeta;DB_CLOSE_DELAY=-1
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: ""
+
+  batch:
+    job:
+      enabled: false  # deshabilita auto-ejecucion al arrancar; el Scheduler controla cuando correr el job
+    jdbc:
+      initialize-schema: always
+
+# Frecuencia del Batch Layer: cada 5 minutos por defecto (ver EmergencyBatchScheduler)
+batch:
+  incident-report:
+    fixed-rate-ms: ${BATCH_FIXED_RATE_MS:300000}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      show-details: always
+  metrics:
+    tags:
+      service: emergency-service
+
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    path: /swagger-ui.html

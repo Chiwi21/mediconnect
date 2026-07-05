@@ -1,0 +1,6 @@
+{
+  "patientId": 1,
+  "criticalEventCount": 3,
+  "windowDescription": "Ventana de 5 minutos",
+  "detectedAt": "2026-07-02T22:00:00"
+}

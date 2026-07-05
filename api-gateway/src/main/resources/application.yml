@@ -1,0 +1,129 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: api-gateway
+
+  cloud:
+    gateway:
+      # 'discovery.locator' queda deshabilitado a proposito: en este
+      # proyecto academico no usamos un Service Registry (Eureka/Consul).
+      # Las rutas se declaran explicitamente abajo, y el balanceo entre
+      # replicas de un mismo servicio se resuelve a nivel de red de
+      # Docker Compose (round-robin DNS entre contenedores con el mismo
+      # nombre de servicio) o, si se agrega un Service Registry mas
+      # adelante, con el prefijo lb://nombre-servicio.
+      routes:
+
+        - id: auth-service
+          uri: ${AUTH_SERVICE_URI:http://auth-service:8083}
+          predicates:
+            - Path=/api/v1/auth/**
+
+        - id: patient-service
+          # "patient-service" se resuelve por DNS interno de Docker Compose.
+          # Con `deploy.replicas: 2` en docker-compose.yml, Docker asigna
+          # el MISMO nombre DNS a ambos contenedores y responde con IPs
+          # distintas en cada resolucion (round-robin a nivel de DNS).
+          # Esto es lo que provee el balanceo de carga entre replicas en
+          # este proyecto: el Gateway no necesita saber cuantas instancias
+          # hay ni sus IPs, Docker se encarga de repartir el trafico.
+          uri: http://patient-service:8081
+          predicates:
+            - Path=/api/v1/patients/**
+
+        - id: medical-service-doctors
+          uri: http://medical-service:8082
+          predicates:
+            - Path=/api/v1/doctors/**
+
+        - id: medical-service-appointments
+          uri: http://medical-service:8082
+          predicates:
+            - Path=/api/v1/appointments/**
+
+        - id: emergency-service
+          uri: ${EMERGENCY_SERVICE_URI:http://emergency-service:8084}
+          predicates:
+            - Path=/api/v1/emergencies/**
+
+        # Rutas que exponen la documentacion OpenAPI (v3/api-docs) de cada
+        # microservicio A TRAVES del Gateway. Necesarias para que
+        # springdoc-openapi-starter-webflux-ui pueda agregarlas todas en un
+        # unico Swagger UI (ver springdoc.swagger-ui.urls mas abajo).
+        - id: auth-service-docs
+          uri: ${AUTH_SERVICE_URI:http://auth-service:8083}
+          predicates:
+            - Path=/auth-service/v3/api-docs
+          filters:
+            - RewritePath=/auth-service/v3/api-docs, /v3/api-docs
+
+        - id: patient-service-docs
+          uri: http://patient-service:8081
+          predicates:
+            - Path=/patient-service/v3/api-docs
+          filters:
+            - RewritePath=/patient-service/v3/api-docs, /v3/api-docs
+
+        - id: medical-service-docs
+          uri: http://medical-service:8082
+          predicates:
+            - Path=/medical-service/v3/api-docs
+          filters:
+            - RewritePath=/medical-service/v3/api-docs, /v3/api-docs
+
+        - id: emergency-service-docs
+          uri: ${EMERGENCY_SERVICE_URI:http://emergency-service:8084}
+          predicates:
+            - Path=/emergency-service/v3/api-docs
+          filters:
+            - RewritePath=/emergency-service/v3/api-docs, /v3/api-docs
+
+      # CORS centralizado: como ahora TODO pasa por el Gateway, ya no hace
+      # falta configurar CORS individualmente en cada microservicio.
+      globalcors:
+        cors-configurations:
+          '[/**]':
+            allowedOrigins: "http://localhost:4200"
+            allowedMethods:
+              - GET
+              - POST
+              - PUT
+              - PATCH
+              - DELETE
+              - OPTIONS
+            allowedHeaders: "*"
+
+jwt:
+  # DEBE coincidir exactamente con auth-service/application.yml
+  secret: ${JWT_SECRET:mediconnect-super-secret-key-for-jwt-signing-change-in-production-2026}
+
+# Centraliza los 4 Swagger de los microservicios en un unico Swagger UI,
+# servido desde el propio Gateway en http://localhost:8080/swagger-ui.html.
+# Cumple el requisito de "exponer la funcionalidad de la solucion mediante
+# Swagger[Hub]" desde un punto centralizado.
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+    urls:
+      - name: Auth Service
+        url: /auth-service/v3/api-docs
+      - name: Patient Service
+        url: /patient-service/v3/api-docs
+      - name: Medical Service
+        url: /medical-service/v3/api-docs
+      - name: Emergency Service
+        url: /emergency-service/v3/api-docs
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,gateway,prometheus
+  endpoint:
+    health:
+      show-details: always
+  metrics:
+    tags:
+      service: api-gateway

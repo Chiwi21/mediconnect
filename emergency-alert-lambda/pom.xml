@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <groupId>com.mediconnect</groupId>
+    <artifactId>emergency-alert-lambda</artifactId>
+    <version>1.0.0</version>
+    <packaging>jar</packaging>
+
+    <name>emergency-alert-lambda</name>
+    <description>
+        Funcion AWS Lambda (Java 17) que procesa alertas criticas de emergencia.
+        Se ejecuta sobre LocalStack (emulacion local de AWS) para cumplir el
+        requisito de "Serverless Functions" del proyecto sin depender de una
+        cuenta AWS real. Se dispara manualmente o via CLI de LocalStack;
+        consume un mensaje de alerta (JSON) equivalente al que el Speed Layer
+        de Kafka Streams publica en el topico "critical-alerts", y "envia" una
+        notificacion (simulada) al personal medico de guardia.
+    </description>
+
+    <properties>
+        <maven.compiler.source>17</maven.compiler.source>
+        <maven.compiler.target>17</maven.compiler.target>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    </properties>
+
+    <dependencies>
+        <!-- Interfaces oficiales de AWS Lambda para Java (RequestHandler, Context) -->
+        <dependency>
+            <groupId>com.amazonaws</groupId>
+            <artifactId>aws-lambda-java-core</artifactId>
+            <version>1.2.3</version>
+        </dependency>
+        <dependency>
+            <groupId>com.amazonaws</groupId>
+            <artifactId>aws-lambda-java-events</artifactId>
+            <version>3.11.4</version>
+        </dependency>
+
+        <!-- Jackson para (de)serializar el payload JSON del evento -->
+        <dependency>
+            <groupId>com.fasterxml.jackson.core</groupId>
+            <artifactId>jackson-databind</artifactId>
+            <version>2.17.1</version>
+        </dependency>
+
+        <!-- Cliente Kafka puro (sin Spring): la Lambda es deliberadamente
+             ligera, sin el contenedor de Spring Boot, como corresponde al
+             modelo de programacion serverless real -->
+        <dependency>
+            <groupId>org.apache.kafka</groupId>
+            <artifactId>kafka-clients</artifactId>
+            <version>3.7.0</version>
+        </dependency>
+
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <version>5.10.2</version>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <finalName>emergency-alert-lambda</finalName>
+        <plugins>
+            <!-- shade: empaqueta TODAS las dependencias dentro de un solo jar
+                 "fat jar", requisito de AWS Lambda Java runtime (no hay
+                 classpath externo disponible en el entorno de ejecucion) -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-shade-plugin</artifactId>
+                <version>3.5.1</version>
+                <executions>
+                    <execution>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>shade</goal>
+                        </goals>
+                        <configuration>
+                            <createDependencyReducedPom>false</createDependencyReducedPom>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <version>3.13.0</version>
+                <configuration>
+                    <release>17</release>
+                </configuration>
+            </plugin>
+            <!-- Version explicita: garantiza deteccion correcta de tests
+                 JUnit 5 sin depender de la version de Maven del entorno
+                 (importante para que el pipeline de CI en GitHub Actions
+                 se comporte igual que en el entorno local). -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <version>3.2.5</version>
+            </plugin>
+            <!-- Permite correr el puente Kafka->Lambda con:
+                 mvn exec:java -Dexec.mainClass=com.mediconnect.lambda.client.KafkaAlertBridge -->
+            <plugin>
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>exec-maven-plugin</artifactId>
+                <version>3.2.0</version>
+            </plugin>
+        </plugins>
+    </build>
+</project>

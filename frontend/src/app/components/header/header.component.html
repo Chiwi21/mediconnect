@@ -1,0 +1,19 @@
+<header class="bg-white border-b border-slate-200 px-6 py-4 flex items-center justify-between">
+  <h1 class="text-xl font-semibold text-slate-800">MediConnect</h1>
+
+  <div class="flex items-center gap-4 text-sm">
+    <span class="text-slate-600">
+      {{ authService.currentEmail() }}
+      <span class="ml-1 px-2 py-0.5 text-xs font-semibold text-blue-700 bg-blue-100 rounded-full">
+        {{ authService.currentRole() }}
+      </span>
+    </span>
+    <button
+      type="button"
+      (click)="onLogout()"
+      class="px-3 py-1.5 text-xs font-medium text-slate-600 border border-slate-300 rounded-md hover:bg-slate-50 transition-colors"
+    >
+      Cerrar sesión
+    </button>
+  </div>
+</header>

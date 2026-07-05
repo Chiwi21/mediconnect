@@ -1,0 +1,45 @@
+server:
+  port: 8083
+
+spring:
+  application:
+    name: auth-service
+
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME:mediconnect_auth}
+    username: ${DB_USER:mediconnect}
+    password: ${DB_PASSWORD:mediconnect}
+    driver-class-name: org.postgresql.Driver
+
+  jpa:
+    hibernate:
+      ddl-auto: update
+    show-sql: false
+    properties:
+      hibernate:
+        format_sql: true
+
+# IMPORTANTE: jwt.secret debe ser IDENTICO en auth-service y api-gateway,
+# ya que el Gateway valida la firma de tokens emitidos aqui. En produccion
+# esto se inyecta por variable de entorno / secret manager, nunca hardcodeado.
+jwt:
+  secret: ${JWT_SECRET:mediconnect-super-secret-key-for-jwt-signing-change-in-production-2026}
+  expiration-ms: ${JWT_EXPIRATION_MS:3600000}   # 1 hora
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      show-details: always
+  metrics:
+    tags:
+      service: auth-service
+
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    path: /swagger-ui.html

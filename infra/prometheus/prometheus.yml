@@ -1,0 +1,50 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+
+  - job_name: 'api-gateway'
+    metrics_path: '/actuator/prometheus'
+    static_configs:
+      - targets: ['api-gateway:8080']
+        labels:
+          service: 'api-gateway'
+
+  - job_name: 'auth-service'
+    metrics_path: '/actuator/prometheus'
+    static_configs:
+      - targets: ['auth-service:8083']
+        labels:
+          service: 'auth-service'
+
+  - job_name: 'patient-service'
+    # LIMITACION CONOCIDA: patient-service corre con 2 replicas sin nombre
+    # de contenedor fijo (deploy.replicas: 2 en docker-compose.yml), asi
+    # que el DNS "patient-service" resuelve en round-robin entre ambas.
+    # Prometheus, al reintentar el scrape cada 15s, terminara golpeando
+    # ambas replicas EN DISTINTOS scrapes (no simultaneamente), por lo que
+    # las metricas mostradas mezclan datos de ambos procesos JVM bajo la
+    # misma serie temporal. Para metricas por-replica reales se
+    # necesitaria asignar container_name fijo a cada una (perdiendo el
+    # balanceo por DNS) o un Service Discovery dinamico (fuera de alcance
+    # academico). Aceptable para demostrar el patron de monitoreo.
+    metrics_path: '/actuator/prometheus'
+    static_configs:
+      - targets: ['patient-service:8081']
+        labels:
+          service: 'patient-service'
+
+  - job_name: 'medical-service'
+    metrics_path: '/actuator/prometheus'
+    static_configs:
+      - targets: ['medical-service:8082']
+        labels:
+          service: 'medical-service'
+
+  - job_name: 'emergency-service'
+    metrics_path: '/actuator/prometheus'
+    static_configs:
+      - targets: ['emergency-service:8084']
+        labels:
+          service: 'emergency-service'
