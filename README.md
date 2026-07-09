@@ -5,6 +5,10 @@ proyecto integrador de Diseño y Arquitectura de Software: microservicios, capas
 Docker, funciones Serverless (Lambda), gestor de colas (Kafka), y API Gateway centralizado con
 documentación Swagger.
 
+## Frontend Angular
+
+https://udlaec-my.sharepoint.com/:u:/g/personal/byron_chiguano_valladares_udla_edu_ec/IQAsFnidoaD5ToFyjWmYhPZsAbQ-SG3cFTujajeL9XnejIY?e=ed6nRU
+
 ## Componentes del ecosistema (más de 3 aplicaciones, según lo exigido)
 
 | # | Componente | Puerto | Tecnología | Rol |
